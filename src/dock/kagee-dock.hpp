@@ -46,6 +46,8 @@ private:
 	QTimer *pollTimer = nullptr;
 	QTimer *rebuildTimer = nullptr;
 	QTimer *targetsTimer = nullptr;
+	QTimer *layersTimer = nullptr;
+	bool followPending = false;
 
 	obs_weak_source_t *target = nullptr;
 	bool targetIsStage = false;
@@ -77,5 +79,6 @@ private:
 
 	static void onTargetSignal(void *data, calldata_t *cd);
 	static void onTargetRemoved(void *data, calldata_t *cd);
+	static void onSourceCreated(void *data, calldata_t *cd);
 	static void onGlobalSourceChange(void *data, calldata_t *cd);
 };
