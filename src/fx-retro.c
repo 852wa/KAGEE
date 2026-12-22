@@ -123,7 +123,7 @@ static void retro_tick(void *data, float seconds)
 	/* film artefacts change at ~18 fps like a real projector */
 	f->frame_timer += seconds;
 	if (f->frame_timer >= 1.0f / 18.0f) {
-		f->frame_timer = 0.0f;
+		f->frame_timer = fmodf(f->frame_timer, 1.0f / 18.0f); /* keep the remainder: same speed at any fps */
 		f->frame_seed = fmodf(f->frame_seed + 7.31f, 911.0f);
 	}
 }
@@ -157,7 +157,7 @@ static void retro_render(void *data, gs_effect_t *unused)
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "levels"), f->levels);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "dither"), f->dither);
 
-	obs_source_process_filter_end(f->context, e, 0, 0);
+	kg_filter_end(f->context, e);
 }
 
 struct obs_source_info kagee_retro_filter = {

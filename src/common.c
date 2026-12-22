@@ -53,22 +53,23 @@ static float hash1(int32_t n)
 	return (float)(x & 0xffffff) / (float)0xffffff * 2.0f - 1.0f;
 }
 
-float kg_noise1(float x)
+/* the position is a double: it is usually "seconds since start" and has to stay smooth for days */
+float kg_noise1(double x)
 {
-	float fl = floorf(x);
-	float f = x - fl;
+	double fl = floor(x);
+	float f = (float)(x - fl);
 	float u = f * f * (3.0f - 2.0f * f);
-	int32_t i = (int32_t)fl;
+	int32_t i = (int32_t)(int64_t)fl;
 	return kg_lerpf(hash1(i), hash1(i + 1), u);
 }
 
-float kg_fbm1(float x, int octaves)
+float kg_fbm1(double x, int octaves)
 {
 	float sum = 0.0f, amp = 0.5f, norm = 0.0f;
 	for (int i = 0; i < octaves; i++) {
 		sum += kg_noise1(x) * amp;
 		norm += amp;
-		x = x * 2.03f + 17.17f;
+		x = x * 2.03 + 17.17;
 		amp *= 0.5f;
 	}
 	return norm > 0.0f ? sum / norm : 0.0f;
@@ -151,6 +152,15 @@ bool kg_filter_capture(obs_source_t *filter, gs_texrender_t *tr, uint32_t *out_c
 	*out_cx = cx;
 	*out_cy = cy;
 	return true;
+}
+
+void kg_filter_end(obs_source_t *filter, gs_effect_t *effect)
+{
+	/* the caller's blend state multiplies by alpha, which our effects have already done */
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+	obs_source_process_filter_end(filter, effect, 0, 0);
+	gs_blend_state_pop();
 }
 
 void kg_draw_premultiplied(gs_texture_t *tex, uint32_t cx, uint32_t cy)

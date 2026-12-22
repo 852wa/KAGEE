@@ -113,7 +113,8 @@ float4 PSLight(VertData v_in) : TARGET
 	float out_a = saturate(a + ga * haze_alpha * (1.0 - a));
 	float3 g = glow * lerp(a, 1.0, haze_alpha);
 	float3 outc = lit_rgb + g * (1.0 - saturate(lit_rgb)); // screen-add
-	return float4(outc, out_a);
+	// lights above 100% must not push the colour past the alpha (it would add light to what is behind)
+	return float4(min(outc, float3(out_a, out_a, out_a)), out_a);
 }
 
 technique Draw

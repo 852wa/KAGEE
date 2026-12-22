@@ -12,7 +12,8 @@ struct glitch {
 	float bpm;
 	int bpm_every;
 
-	float time, seed_timer, seed, burst;
+	double time;
+	float seed_timer, seed, burst;
 	long long last_beat;
 	volatile long trigger;
 	obs_hotkey_id hotkey;
@@ -138,12 +139,13 @@ static void glitch_tick(void *data, float seconds)
 {
 	struct glitch *f = data;
 	f->time += seconds;
-	if (f->time > 3600.0f)
-		f->time -= 3600.0f;
+	if (f->time > 3600.0)
+		f->time -= 3600.0;
 
 	f->seed_timer += seconds;
-	if (f->seed_timer >= 1.0f / fmaxf(f->rate, 1.0f)) {
-		f->seed_timer = 0.0f;
+	float period = 1.0f / fmaxf(f->rate, 1.0f);
+	if (f->seed_timer >= period) {
+		f->seed_timer = fmodf(f->seed_timer, period); /* keep the remainder: same rate at any fps */
 		f->seed = fmodf(f->seed + 13.37f, 997.0f);
 	}
 
@@ -151,7 +153,7 @@ static void glitch_tick(void *data, float seconds)
 		f->burst = 1.0f;
 
 	if (f->bpm_on && f->bpm > 0.0f) {
-		long long beat = (long long)floorf(f->time * f->bpm / 60.0f);
+		long long beat = (long long)floor(f->time * f->bpm / 60.0);
 		if (beat != f->last_beat && f->bpm_every > 0 && beat % f->bpm_every == 0)
 			f->burst = 1.0f;
 		f->last_beat = beat;
@@ -178,7 +180,7 @@ static void glitch_render(void *data, gs_effect_t *unused)
 	struct vec2 size;
 	vec2_set(&size, (float)cx, (float)cy);
 	gs_effect_set_vec2(gs_effect_get_param_by_name(e, "size"), &size);
-	gs_effect_set_float(gs_effect_get_param_by_name(e, "time"), f->time);
+	gs_effect_set_float(gs_effect_get_param_by_name(e, "time"), (float)f->time);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "seed"), f->seed);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "amount"), amount);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "rgb_split"), f->rgb_split);
@@ -191,7 +193,7 @@ static void glitch_render(void *data, gs_effect_t *unused)
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "color_amt"), f->color);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "scan_noise"), f->scan);
 
-	obs_source_process_filter_end(f->context, e, 0, 0);
+	kg_filter_end(f->context, e);
 }
 
 struct obs_source_info kagee_glitch_filter = {

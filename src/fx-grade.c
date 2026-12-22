@@ -270,6 +270,8 @@ static bool cube_load(struct cube *c, const char *path)
 		if (!*line || *line == '#')
 			continue;
 		if (strncmp(line, "LUT_3D_SIZE", 11) == 0) {
+			if (c->data)
+				break; /* a second table: the size must keep matching the data */
 			c->n = atoi(line + 11);
 			if (c->n < 2 || c->n > 256)
 				break;
@@ -594,7 +596,7 @@ static void grade_render(void *data, gs_effect_t *unused)
 	gs_effect_set_vec3(gs_effect_get_param_by_name(e, "clut_scale"), &scale);
 	gs_effect_set_vec3(gs_effect_get_param_by_name(e, "clut_offset"), &offset);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "split"), f->compare ? f->split : -1.0f);
-	obs_source_process_filter_end(f->context, e, 0, 0);
+	kg_filter_end(f->context, e);
 }
 
 struct obs_source_info kagee_grade_filter = {

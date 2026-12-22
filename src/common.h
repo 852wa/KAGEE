@@ -33,8 +33,8 @@ float kg_ease(int type, float t);
 float kg_clampf(float v, float lo, float hi);
 float kg_lerpf(float a, float b, float t);
 /* smooth 1D value noise in [-1, 1] and fractal sum */
-float kg_noise1(float x);
-float kg_fbm1(float x, int octaves);
+float kg_noise1(double x);
+float kg_fbm1(double x, int octaves);
 float kg_rand01(uint32_t *state);
 
 /* ---- graphics helpers ---- */
@@ -45,6 +45,9 @@ void kg_add_easing_list(obs_property_t *p);
 /* Renders a filter's input (the target source) into `tr`, premultiplied.
  * Returns false if nothing should be drawn (fallback to skip). */
 bool kg_filter_capture(obs_source_t *filter, gs_texrender_t *tr, uint32_t *out_cx, uint32_t *out_cy);
+
+/* obs_source_process_filter_end for an effect that outputs premultiplied alpha. */
+void kg_filter_end(obs_source_t *filter, gs_effect_t *effect);
 
 /* Draws a premultiplied texture at 0,0,cx,cy with the default effect. */
 void kg_draw_premultiplied(gs_texture_t *tex, uint32_t cx, uint32_t cy);

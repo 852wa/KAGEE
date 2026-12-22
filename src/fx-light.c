@@ -21,7 +21,7 @@ struct lightfx {
 	struct vec3 ambient;
 	bool haze_alpha;
 	float bpm;
-	float time;
+	double time; /* a float would drift off the beat after a few hours */
 };
 
 static const char *light_name(void *unused)
@@ -190,14 +190,15 @@ static void light_tick(void *data, float seconds)
 {
 	struct lightfx *f = data;
 	f->time += seconds;
-	if (f->time > 36000.0f)
-		f->time -= 36000.0f;
+	if (f->time > 36000.0)
+		f->time -= 36000.0;
 }
 
 /* animated parameters for one light at the current time */
 static void animate(const struct lightfx *f, const struct light *l, float *x, float *y, float *angle, float *intensity)
 {
-	float t = f->time * l->speed + l->phase;
+	double t = f->time * l->speed + l->phase;
+	float ph = (float)fmod(t, 1.0) * 2.0f * KG_PI;
 	float amt = l->anim_amt;
 	*x = l->x;
 	*y = l->y;
@@ -206,24 +207,24 @@ static void animate(const struct lightfx *f, const struct light *l, float *x, fl
 	switch (l->anim) {
 	case LA_SWEEP:
 		if (l->type == LT_SPOT)
-			*x += sinf(t * 2.0f * KG_PI) * 0.4f * amt;
+			*x += sinf(ph) * 0.4f * amt;
 		else
-			*angle += sinf(t * 2.0f * KG_PI) * 40.0f * amt;
+			*angle += sinf(ph) * 40.0f * amt;
 		break;
 	case LA_ORBIT:
-		*x += cosf(t * 2.0f * KG_PI) * 0.3f * amt;
-		*y += sinf(t * 2.0f * KG_PI) * 0.2f * amt;
-		*angle += t * 360.0f * amt;
+		*x += cosf(ph) * 0.3f * amt;
+		*y += sinf(ph) * 0.2f * amt;
+		*angle += (float)fmod(t * 360.0 * amt, 360.0);
 		break;
 	case LA_PULSE:
-		*intensity *= 1.0f - amt + amt * (0.5f + 0.5f * sinf(t * 2.0f * KG_PI));
+		*intensity *= 1.0f - amt + amt * (0.5f + 0.5f * sinf(ph));
 		break;
 	case LA_FLICKER:
 		*intensity *= 1.0f - amt * (0.5f + 0.5f * kg_noise1(f->time * (4.0f + l->speed * 20.0f) + l->phase * 10.0f));
 		break;
 	case LA_BEAT: {
 		float beat = 60.0f / kg_clampf(f->bpm, 1.0f, 999.0f);
-		float since = fmodf(f->time + l->phase * 0.0f, beat);
+		float since = (float)fmod(f->time, beat);
 		*intensity *= 1.0f - amt + amt * expf(-since * 6.0f / beat);
 		break;
 	}
@@ -246,7 +247,7 @@ static void light_render(void *data, gs_effect_t *unused)
 	struct vec2 size;
 	vec2_set(&size, (float)cx, (float)cy);
 	gs_effect_set_vec2(gs_effect_get_param_by_name(e, "size"), &size);
-	gs_effect_set_float(gs_effect_get_param_by_name(e, "time"), f->time);
+	gs_effect_set_float(gs_effect_get_param_by_name(e, "time"), (float)f->time);
 	gs_effect_set_vec3(gs_effect_get_param_by_name(e, "ambient"), &f->ambient);
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "haze_alpha"), f->haze_alpha ? 1.0f : 0.0f);
 
@@ -267,7 +268,7 @@ static void light_render(void *data, gs_effect_t *unused)
 		snprintf(name, sizeof(name), "l%dc", i);
 		gs_effect_set_vec4(gs_effect_get_param_by_name(e, name), &c);
 	}
-	obs_source_process_filter_end(f->context, e, 0, 0);
+	kg_filter_end(f->context, e);
 }
 
 struct obs_source_info kagee_light_filter = {
