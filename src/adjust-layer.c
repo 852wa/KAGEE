@@ -11,6 +11,7 @@
  * render lock); item transforms are read at render time so they are always current.
  */
 #include "common.h"
+#include <callback/signal.h>
 
 #define MAX_BELOW 64
 
@@ -23,6 +24,7 @@ struct adjust {
 	obs_sceneitem_t *below[MAX_BELOW];
 	int below_count;
 	uint32_t cx, cy;
+	bool rendering; /* one of the items below can lead back to this layer */
 
 	gs_texrender_t *crop_tr[MAX_BELOW];
 };
@@ -74,8 +76,9 @@ static bool collect_items(obs_scene_t *scene, obs_sceneitem_t *item, void *param
 		ctx->found = true;
 		return false; /* everything above us is irrelevant */
 	}
-	if (ctx->count < MAX_BELOW)
-		ctx->items[ctx->count++] = item;
+	if (ctx->count == MAX_BELOW) /* full: keep the ones nearest to this layer */
+		memmove(ctx->items, ctx->items + 1, sizeof(ctx->items[0]) * --ctx->count);
+	ctx->items[ctx->count++] = item;
 	return true;
 }
 
@@ -203,6 +206,12 @@ static void adjust_render(void *data, gs_effect_t *unused)
 	UNUSED_PARAMETER(unused);
 	struct adjust *a = data;
 
+	/* e.g. the same layer in a scene and in a scene nested below it, or used by a 3D stage below it:
+	 * drawing it again inside itself would never end */
+	if (a->rendering)
+		return;
+	a->rendering = true;
+
 	/* optional backdrop, so filters that move pixels (distortion, shake...) don't reveal
 	 * the unprocessed layers underneath */
 	struct vec4 fill;
@@ -223,6 +232,7 @@ static void adjust_render(void *data, gs_effect_t *unused)
 	for (int i = 0; i < a->below_count; i++)
 		draw_item(a, i, a->below[i]);
 	gs_blend_state_pop();
+	a->rendering = false;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -234,6 +244,21 @@ static void adjust_update(void *data, obs_data_t *s)
 	a->scene_name = bstrdup(obs_data_get_string(s, "scene"));
 	a->depth = (int)obs_data_get_int(s, "depth");
 	a->fill_color = (uint32_t)obs_data_get_int(s, "fill_color");
+}
+
+static void on_source_rename(void *data, calldata_t *cd)
+{
+	struct adjust *a = data;
+	const char *prev = calldata_string(cd, "prev_name");
+	const char *next = calldata_string(cd, "new_name");
+	if (!prev || !*prev || !next)
+		return;
+	obs_data_t *s = obs_source_get_settings(a->context);
+	if (strcmp(obs_data_get_string(s, "scene"), prev) == 0) {
+		obs_data_set_string(s, "scene", next);
+		obs_source_update(a->context, NULL);
+	}
+	obs_data_release(s);
 }
 
 static void adjust_defaults(obs_data_t *s)
@@ -270,12 +295,14 @@ static void *adjust_create(obs_data_t *settings, obs_source_t *source)
 	struct adjust *a = bzalloc(sizeof(*a));
 	a->context = source;
 	adjust_update(a, settings);
+	signal_handler_connect(obs_get_signal_handler(), "source_rename", on_source_rename, a);
 	return a;
 }
 
 static void adjust_destroy(void *data)
 {
 	struct adjust *a = data;
+	signal_handler_disconnect(obs_get_signal_handler(), "source_rename", on_source_rename, a);
 	release_snapshot(a);
 	a->cx = a->cy = 0;
 	obs_enter_graphics();
