@@ -3,12 +3,12 @@ param([switch]$Uninstall, [string]$Destination, [switch]$Quiet) # -Destination/-
 
 $ja = (Get-Culture).Name -like 'ja*'
 function Say([string]$jp, [string]$en) { if ($ja) { Write-Host $jp } else { Write-Host $en } }
-function Finish {
+function Finish([int]$code = 0) {
     Write-Host ''
     if (-not $Quiet) {
         if ($ja) { $null = Read-Host 'Enter キーで閉じます' } else { $null = Read-Host 'Press Enter to close' }
     }
-    exit
+    exit $code
 }
 
 $src = Join-Path $PSScriptRoot 'kagee'
@@ -50,11 +50,17 @@ try {
             'Administrator permission is needed. Please press "Yes" in the prompt.'
         $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
         if ($Uninstall) { $argList += '-Uninstall' }
-        Start-Process powershell -Verb RunAs -ArgumentList $argList
-        exit
+        try {
+            Start-Process powershell -Verb RunAs -ArgumentList $argList -ErrorAction Stop
+            exit
+        } catch {
+            Say '管理者の許可が得られなかったため、中止しました。もう一度実行して「はい」を押してください。' `
+                'Cancelled: administrator permission was not given. Run this again and press "Yes".'
+            Finish 1
+        }
     }
     Say "エラー: $($_.Exception.Message)" "Error: $($_.Exception.Message)"
-    Finish
+    Finish 1
 }
 
 if ($Uninstall) {
