@@ -134,6 +134,7 @@ struct stage {
 	/* graphics */
 	gs_effect_t *effect;
 	gs_texrender_t *stage_tr;
+	bool rendering; /* a layer can lead back to this stage through an adjustment layer */
 	struct kg_blur blur;
 
 	obs_hotkey_id hotkeys[32];
@@ -559,12 +560,21 @@ static void layer_set_file(struct stage *s, struct layer *l, int index, const ch
 
 static void layer_try_attach(struct stage *s, struct layer *l)
 {
-	if (!l->name || !*l->name || l->weak)
+	if (l->weak)
 		return;
 
-	obs_source_t *src = obs_get_source_by_name(l->name);
-	if (!src)
+	/* a rename (UI thread) replaces the string, so look it up through a copy */
+	pthread_mutex_lock(&s->mutex);
+	char *name = l->name && *l->name ? bstrdup(l->name) : NULL;
+	pthread_mutex_unlock(&s->mutex);
+	if (!name)
 		return;
+
+	obs_source_t *src = obs_get_source_by_name(name);
+	if (!src) {
+		bfree(name);
+		return;
+	}
 
 	bool bad = (src == s->context);
 	if (!bad) {
@@ -574,10 +584,11 @@ static void layer_try_attach(struct stage *s, struct layer *l)
 	}
 	if (bad || !obs_source_add_active_child(s->context, src)) {
 		if (!l->warned)
-			blog_kg(LOG_WARNING, "'%s' cannot be used as a layer of '%s' (recursion)", l->name,
+			blog_kg(LOG_WARNING, "'%s' cannot be used as a layer of '%s' (recursion)", name,
 				obs_source_get_name(s->context));
 		l->warned = true;
 		obs_source_release(src);
+		bfree(name);
 		return;
 	}
 
@@ -585,6 +596,15 @@ static void layer_try_attach(struct stage *s, struct layer *l)
 	l->weak = obs_source_get_weak_source(src);
 	pthread_mutex_unlock(&s->mutex);
 	obs_source_release(src);
+	bfree(name);
+}
+
+static bool layer_name_is(struct stage *s, const struct layer *l, const char *name)
+{
+	pthread_mutex_lock(&s->mutex);
+	bool same = strcmp(l->name ? l->name : "", name) == 0;
+	pthread_mutex_unlock(&s->mutex);
+	return same;
 }
 
 static void stage_enum_active(void *data, obs_source_enum_proc_t cb, void *param)
@@ -668,7 +688,7 @@ static void stage_update(void *data, obs_data_t *settings)
 			file = "";
 
 		if (*file) {
-			if (l->name && *l->name) {
+			if (!layer_name_is(s, l, "")) {
 				layer_detach(s, l);
 				pthread_mutex_lock(&s->mutex);
 				bfree(l->name);
@@ -679,7 +699,7 @@ static void stage_update(void *data, obs_data_t *settings)
 		} else {
 			if (l->file)
 				layer_release_file(s, l);
-			if (!l->name || strcmp(l->name, name) != 0) {
+			if (!layer_name_is(s, l, name)) {
 				layer_detach(s, l);
 				pthread_mutex_lock(&s->mutex);
 				bfree(l->name);
@@ -715,6 +735,8 @@ static void stage_update(void *data, obs_data_t *settings)
 	/* camera */
 	struct cam live;
 	cam_read(&live, settings, "cam");
+	if (s->cam_dirty)
+		live = s->live; /* mouse moves that have not been written to the settings yet */
 	for (int i = 0; i < MAX_SHOTS; i++) {
 		snprintf(key, sizeof(key), "shot%d", i + 1);
 		cam_read(&s->shots[i], settings, key);
@@ -750,8 +772,11 @@ static void stage_update(void *data, obs_data_t *settings)
 	s->idle_period = (float)obs_data_get_double(settings, "idle_period");
 	s->beat_pulse = (float)obs_data_get_double(settings, "beat_pulse") / 100.0f;
 
-	s->auto_mode = (int)obs_data_get_int(settings, "auto_mode");
-	s->auto_enabled = s->auto_mode != AUTO_OFF;
+	int auto_mode = (int)obs_data_get_int(settings, "auto_mode");
+	if (auto_mode != s->auto_mode) { /* other edits must not resume a paused auto switch */
+		s->auto_mode = auto_mode;
+		s->auto_enabled = auto_mode != AUTO_OFF;
+	}
 	s->auto_interval = (float)obs_data_get_double(settings, "auto_interval");
 	s->auto_beats = (int)obs_data_get_int(settings, "auto_beats");
 	s->auto_random = obs_data_get_int(settings, "auto_order") == 1;
@@ -912,9 +937,22 @@ static bool import_collect(obs_scene_t *scene, obs_sceneitem_t *item, void *para
 	const char *id = obs_source_get_unversioned_id(src);
 	bool video = (obs_source_get_output_flags(src) & OBS_SOURCE_VIDEO) != 0;
 	bool kagee = strncmp(id, "kagee_", 6) == 0;
-	if (video && !kagee && obs_sceneitem_visible(item) && ctx->count < 64)
+	if (video && !kagee && obs_sceneitem_visible(item)) {
+		if (ctx->count == 64) { /* full: keep the ones nearest the stage */
+			obs_sceneitem_release(ctx->items[0]);
+			memmove(ctx->items, ctx->items + 1, sizeof(ctx->items[0]) * --ctx->count);
+		}
+		obs_sceneitem_addref(item);
 		ctx->items[ctx->count++] = item;
+	}
 	return true;
+}
+
+static void import_release(struct import_ctx *ctx)
+{
+	for (int i = 0; i < ctx->count; i++)
+		obs_sceneitem_release(ctx->items[i]);
+	ctx->count = 0;
 }
 
 static bool import_find_scene(void *param, obs_source_t *scene_src)
@@ -923,10 +961,11 @@ static bool import_find_scene(void *param, obs_source_t *scene_src)
 	obs_scene_t *scene = obs_group_or_scene_from_source(scene_src);
 	if (!scene)
 		return true;
-	ctx->count = 0;
-	ctx->found = false;
 	obs_scene_enum_items(scene, import_collect, ctx);
-	return !ctx->found; /* stop at the scene that contains the stage */
+	if (ctx->found)
+		return false; /* stop at the scene that contains the stage */
+	import_release(ctx);
+	return true;
 }
 
 /* Returns the number of layers created. The previous layer setup is replaced and the original
@@ -995,6 +1034,7 @@ static int import_scene_items(struct stage *s)
 	 * eight-layer limit remains visible in the original scene. */
 	for (int k = first; k < ctx.count; k++)
 		obs_sceneitem_set_visible(ctx.items[k], false);
+	import_release(&ctx);
 	blog_kg(LOG_INFO, "'%s': imported %d scene items as layers", obs_source_get_name(s->context), n);
 	return n;
 }
@@ -1484,6 +1524,7 @@ static void *stage_create(obs_data_t *settings, obs_source_t *source)
 	s->to = s->live;
 	for (int i = 0; i < MAX_LAYERS; i++)
 		ltf_set(&s->layers[i], &s->layers[i].live);
+	s->anim_dur = 0.0f; /* no transition from the empty state to the loaded one */
 
 	register_hotkeys(s);
 	register_procs(s);
@@ -1608,7 +1649,7 @@ static void stage_tick(void *data, float seconds)
 			if (gone)
 				layer_detach(s, l);
 		}
-		if (!l->weak && l->name && *l->name) {
+		if (!l->weak) {
 			l->retry -= seconds;
 			if (l->retry <= 0.0f) {
 				l->retry = RETRY_INTERVAL;
@@ -1672,13 +1713,13 @@ static void stage_tick(void *data, float seconds)
 static void compute_camera(struct stage *s, struct cam *c)
 {
 	*c = s->base;
-	float t = (float)s->time;
+	double t = s->time; /* a float gets too coarse on streams that run for days */
 	float scale = (float)s->cy / 1080.0f;
 
 	if (s->hand_amount > 0.0f) {
-		float k = t * s->hand_speed;
+		double k = t * s->hand_speed;
 		float a = s->hand_amount;
-		c->x += kg_fbm1(k + 0.0f, 3) * 14.0f * a * scale;
+		c->x += kg_fbm1(k, 3) * 14.0f * a * scale;
 		c->y += kg_fbm1(k + 37.1f, 3) * 10.0f * a * scale;
 		c->yaw += kg_fbm1(k + 71.3f, 3) * 1.2f * a;
 		c->pitch += kg_fbm1(k + 113.7f, 3) * 0.8f * a;
@@ -1686,7 +1727,8 @@ static void compute_camera(struct stage *s, struct cam *c)
 	}
 
 	if (s->idle_mode != IDLE_NONE && s->idle_amp > 0.0f) {
-		float ph = 2.0f * KG_PI * t / fmaxf(s->idle_period, 0.1f);
+		/* wrapped after two periods: "drift" also uses half the frequency */
+		float ph = 2.0f * KG_PI * (float)fmod(t / fmaxf(s->idle_period, 0.1f), 2.0);
 		float a = s->idle_amp;
 		switch (s->idle_mode) {
 		case IDLE_SWAY:
@@ -1708,7 +1750,7 @@ static void compute_camera(struct stage *s, struct cam *c)
 
 	if (s->beat_pulse > 0.0f) {
 		float beat_len = 60.0f / kg_clampf(s->bpm, 1.0f, 999.0f);
-		float since = fmodf((float)(s->time - s->beat_origin), beat_len);
+		float since = (float)fmod(s->time - s->beat_origin, beat_len);
 		if (since < 0.0f)
 			since += beat_len;
 		c->fov *= 1.0f - s->beat_pulse * 0.12f * expf(-since * 9.0f);
@@ -1716,7 +1758,7 @@ static void compute_camera(struct stage *s, struct cam *c)
 
 	if (s->impact > 0.0f) {
 		float e = s->impact * s->impact;
-		float k = t * 28.0f;
+		double k = t * 28.0;
 		c->x += kg_noise1(k) * s->impact_amount * e * scale;
 		c->y += kg_noise1(k + 50.0f) * s->impact_amount * e * scale;
 		c->roll += kg_noise1(k + 100.0f) * s->impact_amount * 0.05f * e;
@@ -1870,8 +1912,9 @@ static void stage_render(void *data, gs_effect_t *unused)
 {
 	UNUSED_PARAMETER(unused);
 	struct stage *s = data;
-	if (!s->effect || !s->cx || !s->cy)
+	if (!s->effect || !s->cx || !s->cy || s->rendering)
 		return;
+	s->rendering = true;
 
 	struct cam c;
 	compute_camera(s, &c);
@@ -2021,6 +2064,7 @@ static void stage_render(void *data, gs_effect_t *unused)
 
 	for (int i = 0; i < n; i++)
 		obs_source_release(srcs[i]);
+	s->rendering = false;
 
 	gs_texture_t *out = gs_texrender_get_texture(s->stage_tr);
 	if (out)

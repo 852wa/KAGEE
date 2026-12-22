@@ -76,14 +76,15 @@ begin
   Result := ExpandConstant('{param:SKIPOBSCHECK|0}') = '1';
 end;
 
-function WaitForObsClosed(): Boolean;
+{ Silent: WizardSilent() in Setup, UninstallSilent() in Uninstall. Each raises an error in the other one. }
+function WaitForObsClosed(Silent: Boolean): Boolean;
 begin
   Result := True;
   if SkipObsCheck() then
     exit;
   while IsObsRunning() do
   begin
-    if WizardSilent() or UninstallSilent() then
+    if Silent then
     begin
       { a suppressed message box would answer OK forever: abort instead }
       Log('OBS Studio is running; aborting silent run.');
@@ -124,10 +125,10 @@ end;
 
 function InitializeSetup(): Boolean;
 begin
-  Result := WaitForObsClosed() and CheckObsVersion();
+  Result := WaitForObsClosed(WizardSilent()) and CheckObsVersion();
 end;
 
 function InitializeUninstall(): Boolean;
 begin
-  Result := WaitForObsClosed();
+  Result := WaitForObsClosed(UninstallSilent());
 end;

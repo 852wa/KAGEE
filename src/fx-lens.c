@@ -152,7 +152,7 @@ static void lens_render(void *data, gs_effect_t *unused)
 	gs_effect_set_float(gs_effect_get_param_by_name(e, "lb_ratio"), f->lb_ratio);
 	gs_effect_set_vec4(gs_effect_get_param_by_name(e, "lb_color"), &f->lb_color);
 
-	obs_source_process_filter_end(f->context, e, 0, 0);
+	kg_filter_end(f->context, e);
 }
 
 struct obs_source_info kagee_lens_filter = {

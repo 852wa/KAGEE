@@ -408,6 +408,7 @@ void PropView::loadValue(Row &row, obs_data_t *s)
 		double v = obs_data_get_double(s, name);
 		spin->setValue(v);
 		if (auto *sl = row.field->findChild<QSlider *>("slider")) {
+			QSignalBlocker block(sl); /* a slider step is coarse: it must not write back to the spin box */
 			double mn = spin->minimum(), mx = spin->maximum();
 			sl->setValue((int)std::lround((v - mn) / (mx - mn) * SLIDER_STEPS));
 		}

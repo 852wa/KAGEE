@@ -281,7 +281,7 @@ float4 halftone(float2 uv)
 	float2 center = float2(cell.x * ca + cell.y * sa, -cell.x * sa + cell.y * ca) / size;
 	float4 c = unpremul(image.Sample(linearClamp, center));
 	float l = luma(c.rgb);
-	float r = sqrt(1.0 - l) * 0.75;
+	float r = sqrt(saturate(1.0 - l)) * 0.75;
 	float d = length(frac(pp) - 0.5);
 	float ink = smoothstep(r + 0.06, r - 0.06, d);
 	float3 paper = float3(0.96, 0.94, 0.88);

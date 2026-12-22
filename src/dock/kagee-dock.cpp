@@ -192,7 +192,24 @@ KageeDock::KageeDock(QWidget *parent) : QWidget(parent)
 	targetsTimer = new QTimer(this);
 	targetsTimer->setSingleShot(true);
 	targetsTimer->setInterval(300);
-	connect(targetsTimer, &QTimer::timeout, this, &KageeDock::refreshTargets);
+	connect(targetsTimer, &QTimer::timeout, this, [this]() {
+		refreshTargets();
+		/* a stage that was just added to the current scene is the one to set up */
+		if (followPending)
+			followScene();
+		followPending = false;
+	});
+
+	layersTimer = new QTimer(this);
+	layersTimer->setSingleShot(true);
+	layersTimer->setInterval(300);
+	connect(layersTimer, &QTimer::timeout, this, [this]() {
+		obs_source_t *src = targetIsStage ? getTarget() : nullptr;
+		if (src) {
+			setPage(T_LAYERS, buildLayersPage(src));
+			obs_source_release(src);
+		}
+	});
 
 	connect(targetCombo, &QComboBox::currentIndexChanged, this, &KageeDock::onTargetSelected);
 	connect(followBox, &QCheckBox::toggled, this, [this](bool on) {
@@ -201,7 +218,7 @@ KageeDock::KageeDock(QWidget *parent) : QWidget(parent)
 	});
 
 	signal_handler_t *sh = obs_get_signal_handler();
-	signal_handler_connect(sh, "source_create", onGlobalSourceChange, this);
+	signal_handler_connect(sh, "source_create", onSourceCreated, this);
 	signal_handler_connect(sh, "source_destroy", onGlobalSourceChange, this);
 	signal_handler_connect(sh, "source_rename", onGlobalSourceChange, this);
 
@@ -211,7 +228,7 @@ KageeDock::KageeDock(QWidget *parent) : QWidget(parent)
 KageeDock::~KageeDock()
 {
 	signal_handler_t *sh = obs_get_signal_handler();
-	signal_handler_disconnect(sh, "source_create", onGlobalSourceChange, this);
+	signal_handler_disconnect(sh, "source_create", onSourceCreated, this);
 	signal_handler_disconnect(sh, "source_destroy", onGlobalSourceChange, this);
 	signal_handler_disconnect(sh, "source_rename", onGlobalSourceChange, this);
 	setTarget(nullptr);
@@ -310,12 +327,27 @@ void KageeDock::onTargetRemoved(void *data, calldata_t *)
 	});
 }
 
+void KageeDock::onSourceCreated(void *data, calldata_t *cd)
+{
+	obs_source_t *src = static_cast<obs_source_t *>(calldata_ptr(cd, "source"));
+	if (src && is_kagee_target(src)) {
+		auto *self = static_cast<KageeDock *>(data);
+		invoke_queued(self, [self]() { self->followPending = true; });
+	}
+	onGlobalSourceChange(data, cd);
+}
+
 void KageeDock::onGlobalSourceChange(void *data, calldata_t *cd)
 {
 	obs_source_t *src = static_cast<obs_source_t *>(calldata_ptr(cd, "source"));
-	if (src && !is_kagee_target(src))
-		return;
 	auto *self = static_cast<KageeDock *>(data);
+	if (src && !is_kagee_target(src)) {
+		/* the source lists on the layers page would otherwise miss new and renamed sources */
+		enum obs_source_type type = obs_source_get_type(src);
+		if (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_SCENE)
+			invoke_queued(self, [self]() { self->layersTimer->start(); });
+		return;
+	}
 	invoke_queued(self, [self]() { self->targetsTimer->start(); });
 }
 
