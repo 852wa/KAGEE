@@ -110,6 +110,8 @@ bash tools/package-macos.sh
 - Windows では OBS の各 DLL 用インポートライブラリを `sdk/lib/*.def` から生成し、macOS では読み込み時に OBS 本体の関数を使います（どちらも OBS 本体のビルドは不要）。
 - パッケージは `dist/` に作成されます。GitHub Actions では macOS 版を実際の OBS Studio に読み込ませる確認（`tools/macos-smoke-test.sh`）も行います。
 - `test/` には、ポータブル版 OBS を obs-websocket で操作して描画と動作を検証するスクリプトがあります（`test/redeploy.ps1` → `python test/run_*.py`、環境変数 `KAGEE_RENDERER=OpenGL` で Mac と同じ OpenGL 描画を検証）。
+- `test/run_headless.ps1` は OBS を起動せずに、ポータブル版 OBS の DLL にプラグインを読み込ませて描画結果を確認します（先にプラグインをビルドしてください。`-Renderer libobs-opengl` で OpenGL も確認できます）。
+- `python tools/check.py` は翻訳キーの抜けやシェーダーのパラメーター名の間違いを調べます（GitHub Actions でも実行されます）。
 
 ### 変更の送信とリリース（push.bat）
 リポジトリ直下の **`push.bat`** をダブルクリックすると、変更をまとめて GitHub に送信します（コミットメッセージを入力するだけ）。
